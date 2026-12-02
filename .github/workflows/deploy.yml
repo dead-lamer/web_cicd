@@ -1,0 +1,45 @@
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check Python
+        run: python3 -m py_compile main.py
+
+      - name: Deploy to server
+        env:
+          HOST: ${{ secrets.SERVER_HOST }}
+          KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/id_ed25519
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/id_ed25519 ~/.ssh/known_hosts
+
+          scp main.py requirements.txt "meddeploy@$HOST:/srv/medanalyzer/"
+
+          ssh "meddeploy@$HOST" 'bash -se' <<'REMOTE'
+          cd /srv/medanalyzer
+          .venv/bin/pip install -r requirements.txt
+          sudo -n /usr/bin/systemctl restart medanalyzer.service
+          curl --retry 10 --retry-connrefused --retry-delay 1 \
+            --fail --silent http://127.0.0.1:80/ > /dev/null
+          REMOTE
