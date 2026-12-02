@@ -1,4 +1,4 @@
-name: Deploy
+name: deploy
 
 on:
   push:
@@ -14,32 +14,47 @@ concurrency:
 
 jobs:
   deploy:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Check Python
         run: python3 -m py_compile main.py
 
       - name: Deploy to server
+        shell: bash
         env:
           HOST: ${{ secrets.SERVER_HOST }}
           KEY: ${{ secrets.SSH_PRIVATE_KEY }}
           KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
         run: |
           set -euo pipefail
+
           mkdir -p ~/.ssh
           chmod 700 ~/.ssh
           printf '%s\n' "$KEY" > ~/.ssh/id_ed25519
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
           chmod 600 ~/.ssh/id_ed25519 ~/.ssh/known_hosts
 
-          scp main.py requirements.txt "meddeploy@$HOST:/srv/medanalyzer/"
+          scp -P 12865 \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            main.py requirements.txt \
+            "meddeploy@$HOST:/srv/medanalyzer/"
 
-          ssh "meddeploy@$HOST" 'bash -se' <<'REMOTE'
+          ssh -p 12865 \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            "meddeploy@$HOST" 'bash -se' <<'REMOTE'
           cd /srv/medanalyzer
           .venv/bin/pip install -r requirements.txt
           sudo -n /usr/bin/systemctl restart medanalyzer.service
           curl --retry 10 --retry-connrefused --retry-delay 1 \
-            --fail --silent http://127.0.0.1:80/ > /dev/null
+            --max-time 5 --fail --silent --show-error \
+            http://127.0.0.1:80/ > /dev/null
           REMOTE
